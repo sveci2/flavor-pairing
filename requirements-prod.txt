@@ -1,0 +1,6 @@
+# Production WSGI server dependency (CP11). Layers onto the API's own
+# dependency the same way requirements-dev.txt does; the stdlib-only
+# runtime pipeline and the Flask-only API layer are unaffected. Pinned to
+# the 23 major line for a stable, predictable production surface.
+-r requirements-api.txt
+gunicorn>=23,<24

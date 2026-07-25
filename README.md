@@ -194,7 +194,8 @@ FLAVOR_PACKAGE_DIR=path/to/pkg flask --app flavor_pairing_api run
 ```
 
 The Flask development server is for local development only; it is **not**
-a production deployment server, and production serving is out of scope.
+a production deployment server. Production serving uses Gunicorn behind a
+container and reverse proxy — see `docs/DEPLOYMENT.md` (CP11).
 
 `create_app(package_dir=...)` is the application factory. Package
 directory precedence: explicit argument, then the `FLAVOR_PACKAGE_DIR`
@@ -247,7 +248,8 @@ Errors use one JSON shape — `{"error": <code>, "message": <text>, ...}`:
 
 Out of scope for the API: authentication, user accounts, favourites,
 recommendations, ranking, score aggregation, database publication, CORS,
-rate limiting, production serving, deployment, and any write endpoint.
+rate limiting, and any write endpoint. Production serving/deployment is
+covered separately — see `docs/DEPLOYMENT.md` (CP11).
 
 ## Commands
 
@@ -341,8 +343,8 @@ of CP9 — see above), recommendation ranking, the derived `pairing_edges`
 aggregation, fuzzy matching, automatic entity creation, score
 aggregation, chemical/compound enrichment, PostgreSQL migration
 (portability is preserved), authentication, CORS, rate limiting,
-production serving, deployment, and any processing of rights-unresolved
-external datasets.
+and any processing of rights-unresolved external datasets. Production
+deployment exists as of CP11 — see `docs/DEPLOYMENT.md`.
 
 ## Fields deliberately removed from the required core
 
