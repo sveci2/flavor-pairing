@@ -1,0 +1,36 @@
+# Version control, tooling, and caches — not needed in the build context.
+.git
+.github
+.claude
+.pytest_cache
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+venv/
+
+# Dev/test/docs — not needed in the production image.
+tests/
+scripts/
+docs/
+requirements-dev.txt
+README.md
+AGENTS.md
+CLAUDE.md
+
+# Local secrets/env files — never shipped.
+.env
+.env.*
+
+# Public data not needed at runtime (only data/sample is served).
+data/sample_input/
+data/templates/
+
+# Rights-restricted and non-shippable data — must never enter the Docker
+# build context (mirrors the private-data boundary enforced elsewhere in
+# the project; see CLAUDE.md).
+data/imports_private/
+data/licensed/
+data/raw_private/
+data/exports_private/
+data/build/
