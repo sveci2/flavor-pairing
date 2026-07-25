@@ -1,4 +1,4 @@
-"""Application factory for the read-only flavor-pairing HTTP API (CP9).
+"""Application factory for the read-only flavor-pairing HTTP API (CP9/CP10).
 
 ``create_app(package_dir=...)`` loads one ``FlavorPackage`` snapshot at
 startup (never per request) and stores it under ``app.extensions``; all
@@ -11,10 +11,18 @@ path component equals the private-data marker — the API must never serve
 rights-restricted data. If the package cannot be loaded, the app still
 starts in a degraded state: ``/health`` and every ``/api/v1`` route
 return 503, response bodies carry no filesystem path or exception text,
-and the detailed error goes to the server log only.
+and the detailed error goes to the server log only. The HTML web UI
+(``flavor_pairing_web``'s "web" blueprint, CP10) reads the same
+``app.extensions`` snapshot and degrades the same way, rendering a
+generic HTML 503 with no filesystem or ``QueryError`` detail.
 
 JSON output is deterministic: sorted keys, raw UTF-8, and the shared
-``flavor_pairing.serialization`` payloads (NULL stays ``null``).
+``flavor_pairing.serialization`` payloads (NULL stays ``null``). Errors
+on ``/health`` and every ``/api/v1`` path stay JSON (``_wants_json``);
+errors on every other path — the web UI — render as HTML via
+``flavor_pairing_web.routes.render_html_error``. All HTML responses
+(normal pages and HTML error pages alike) carry a strict
+Content-Security-Policy header; JSON responses are left untouched.
 """
 
 from __future__ import annotations
@@ -23,16 +31,27 @@ import os
 from pathlib import Path
 from typing import Optional, Union
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from flavor_pairing.query import FlavorPackage, QueryError
 from flavor_pairing.validation import PRIVATE_PATH_MARKER
 from flavor_pairing_api.routes import EXTENSION_KEY, api_v1
+from flavor_pairing_web.routes import render_html_error, web
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PACKAGE_DIR = REPO_ROOT / "data" / "sample"
 PACKAGE_DIR_ENV_VAR = "FLAVOR_PACKAGE_DIR"
+
+_CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'none'; style-src 'self'; "
+    "img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+    "frame-ancestors 'none'; form-action 'self'"
+)
+
+
+def _wants_json(path: str) -> bool:
+    return path == "/health" or path == "/api/v1" or path.startswith("/api/v1/")
 
 
 class PrivatePackageDirError(ValueError):
@@ -75,6 +94,7 @@ def create_app(package_dir: Optional[Union[str, Path]] = None) -> Flask:
     app.extensions[EXTENSION_KEY] = package
 
     app.register_blueprint(api_v1, url_prefix="/api/v1")
+    app.register_blueprint(web)
 
     @app.get("/health")
     def health():
@@ -84,7 +104,15 @@ def create_app(package_dir: Optional[Union[str, Path]] = None) -> Flask:
 
     @app.errorhandler(HTTPException)
     def http_error(exc: HTTPException):
-        code = (exc.name or "error").lower().replace(" ", "_")
-        return jsonify({"error": code, "message": exc.description}), exc.code or 500
+        if _wants_json(request.path):
+            code = (exc.name or "error").lower().replace(" ", "_")
+            return jsonify({"error": code, "message": exc.description}), exc.code or 500
+        return render_html_error(exc)
+
+    @app.after_request
+    def add_content_security_policy(response):
+        if response.mimetype == "text/html":
+            response.headers["Content-Security-Policy"] = _CONTENT_SECURITY_POLICY
+        return response
 
     return app

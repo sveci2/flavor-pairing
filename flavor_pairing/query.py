@@ -507,11 +507,13 @@ class FlavorPackage:
 
     # -- the single top-level answer -----------------------------------------------
 
-    def query(self, name: str) -> Optional[EntityQueryResult]:
-        """Resolve ``name`` and assemble every section, or None if unknown."""
-        entity = self.resolve_entity(name)
-        if entity is None:
-            return None
+    def _build_query_result(self, entity: EntityView) -> EntityQueryResult:
+        """Assemble every section for one already-resolved entity.
+
+        The single assembly path shared by :meth:`query` and
+        :meth:`query_by_id` so the two lookup routes cannot produce
+        different results for the same entity.
+        """
         return EntityQueryResult(
             entity=entity,
             pairings=self.observations_for(entity.entity_id),
@@ -521,3 +523,21 @@ class FlavorPackage:
             unresolved_mappings=self.unresolved_mappings(),
             unresolved_observations=self.unresolved_observations(),
         )
+
+    def query(self, name: str) -> Optional[EntityQueryResult]:
+        """Resolve ``name`` and assemble every section, or None if unknown."""
+        entity = self.resolve_entity(name)
+        if entity is None:
+            return None
+        return self._build_query_result(entity)
+
+    def query_by_id(self, entity_id: str) -> Optional[EntityQueryResult]:
+        """Look up ``entity_id`` exactly and assemble every section.
+
+        No fuzzy, alias, or fallback logic — an unknown ID returns None,
+        exactly as an unknown name does from :meth:`query`.
+        """
+        entity = self.entity(entity_id)
+        if entity is None:
+            return None
+        return self._build_query_result(entity)

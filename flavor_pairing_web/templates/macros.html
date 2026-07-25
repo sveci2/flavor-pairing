@@ -1,0 +1,114 @@
+{% macro provenance(source_id, source_record_id) -%}
+source {{ source_id|show }} · record {{ source_record_id|show }}
+{%- endmacro %}
+
+{% macro pairing_table(observations) %}
+<table>
+  <thead>
+    <tr>
+      <th scope="col">Observation</th>
+      <th scope="col">Subject entity</th>
+      <th scope="col">Paired entity</th>
+      <th scope="col">Paired text</th>
+      <th scope="col">Strength label</th>
+      <th scope="col">Score</th>
+      <th scope="col">Method</th>
+      <th scope="col">Normalization</th>
+      <th scope="col">Review</th>
+      <th scope="col">Provenance</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for o in observations %}
+    <tr>
+      <td>{{ o.observation_id }}</td>
+      <td>{{ o.subject_entity_id }}</td>
+      <td>{{ o.paired_entity_id|show }}</td>
+      <td>{{ o.paired_text_raw|show }}</td>
+      <td>{{ o.strength_label|show }}</td>
+      <td>{{ o.strength_score|show }}</td>
+      <td>{{ o.strength_method|show }}</td>
+      <td>{{ o.normalization_status|show }}</td>
+      <td>{{ o.review_status|show }}</td>
+      <td>{{ provenance(o.source_id, o.source_record_id) }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="10">None recorded.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro attribute_table(attributes) %}
+<table>
+  <thead>
+    <tr>
+      <th scope="col">Attribute</th>
+      <th scope="col">Entity ID</th>
+      <th scope="col">Name</th>
+      <th scope="col">Raw value</th>
+      <th scope="col">Normalized value</th>
+      <th scope="col">Method</th>
+      <th scope="col">Review</th>
+      <th scope="col">Provenance</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for a in attributes %}
+    <tr>
+      <td>{{ a.attribute_id }}</td>
+      <td>{{ a.entity_id|show }}</td>
+      <td>{{ a.attribute_name|show }}</td>
+      <td>{{ a.attribute_value_raw|show }}</td>
+      <td>{{ a.attribute_value_normalized|show }}</td>
+      <td>{{ a.normalization_method|show }}</td>
+      <td>{{ a.review_status|show }}</td>
+      <td>{{ provenance(a.source_id, a.source_record_id) }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8">None recorded.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro affinity_group(group) %}
+<article class="affinity-group">
+  <h3>Affinity {{ group.affinity_id }}</h3>
+  <dl>
+    <dt>Text</dt>
+    <dd>{{ group.affinity_text_raw|show }}</dd>
+    <dt>Subject entity</dt>
+    <dd>{{ group.subject_entity_id|show }}</dd>
+    <dt>Review status</dt>
+    <dd>{{ group.review_status|show }}</dd>
+    <dt>Provenance</dt>
+    <dd>{{ provenance(group.source_id, group.source_record_id) }}</dd>
+  </dl>
+  <table>
+    <caption>Members</caption>
+    <thead>
+      <tr>
+        <th scope="col">Affinity ID</th>
+        <th scope="col">Order</th>
+        <th scope="col">Text</th>
+        <th scope="col">Entity ID</th>
+        <th scope="col">Normalization</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for member in group.members %}
+      <tr>
+        <td>{{ member.affinity_id }}</td>
+        <td>{{ member.member_order }}</td>
+        <td>{{ member.member_text_raw|show }}</td>
+        <td>{{ member.member_entity_id|show }}</td>
+        <td>{{ member.normalization_status|show }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">No members recorded.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</article>
+{% endmacro %}

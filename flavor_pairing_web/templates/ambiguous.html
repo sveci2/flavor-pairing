@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Ambiguous name{% endblock %}
+{% block content %}
+<h1>Ambiguous name</h1>
+<p>
+  Several entities share the canonical name <strong>{{ name }}</strong> after
+  trimming whitespace and case-folding. Choose one:
+</p>
+<ul class="candidate-list">
+  {% for candidate in candidates %}
+  <li><a href="{{ url_for('web.entity_by_id', entity_id=candidate) }}">{{ candidate }}</a></li>
+  {% endfor %}
+</ul>
+{% endblock %}
