@@ -114,10 +114,20 @@ def test_data_endpoints_live_only_under_api_v1(client, entity_name):
         assert client.get(entity_url(entity_name, suffix)).status_code == 200
     assert client.get("/api/v1/review/unresolved").status_code == 200
 
-    for unversioned in (f"/entities/{quote(entity_name)}", "/review/unresolved"):
-        response = client.get(unversioned)
-        assert response.status_code == 404
-        assert response.get_json()["error"] == "not_found"
+    # /review/unresolved has no web-UI counterpart (CP10 adds no public
+    # /review page) and is outside /api/v1, so it's an unmapped web path
+    # and follows the HTML error surface, not the JSON one.
+    response = client.get("/review/unresolved")
+    assert response.status_code == 404
+    assert response.mimetype == "text/html"
+    assert response.get_json() is None
+
+    # /entities/<name> without the /api/v1 prefix is no longer unmapped:
+    # CP10's "web" blueprint intentionally serves the HTML entity page at
+    # that exact path, not JSON data.
+    web_response = client.get(f"/entities/{quote(entity_name)}")
+    assert web_response.status_code == 200
+    assert web_response.mimetype == "text/html"
 
 
 def test_unknown_api_route_returns_json_404(client):

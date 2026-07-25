@@ -436,6 +436,33 @@ def test_query_assembles_every_section_consistently(package):
 
 
 # ---------------------------------------------------------------------------
+# query_by_id (CP10): identical assembly path, exact ID lookup only
+# ---------------------------------------------------------------------------
+
+def test_query_by_id_matches_query_for_the_same_entity(package):
+    entity = named_entity(package)
+    by_name = package.query(entity.canonical_name)
+    by_id = package.query_by_id(entity.entity_id)
+    assert by_id == by_name
+
+
+def test_query_by_id_unknown_id_returns_none(package):
+    assert package.entity("ent_zz_nonexistent") is None
+    assert package.query_by_id("ent_zz_nonexistent") is None
+
+
+def test_query_by_id_has_no_fuzzy_or_id_transformation(package):
+    entity = named_entity(package)
+    entity_id = entity.entity_id
+    # Whitespace/case variants must NOT resolve — IDs are looked up exactly,
+    # unlike names, which are the only field with strip().casefold() folding.
+    variants = {f" {entity_id} ", entity_id.upper(), entity_id.lower()}
+    variants.discard(entity_id)
+    for variant in variants:
+        assert package.query_by_id(variant) is None, variant
+
+
+# ---------------------------------------------------------------------------
 # Determinism and read-only behavior
 # ---------------------------------------------------------------------------
 
