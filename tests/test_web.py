@@ -204,6 +204,75 @@ def test_index_links_are_alphabetical_by_casefold_and_use_the_id_route(client, p
         assert href == f"/entities/id/{by_name[text]}"
 
 
+def test_homepage_headline_and_description_are_truthful_and_present(client):
+    body = html(client.get("/"))
+    assert "Discover what tastes good together" in body
+    assert (
+        "Search the flavor knowledge base to explore documented ingredient "
+        "pairings, attributes, and affinity groups."
+    ) in body
+
+
+def test_try_one_chips_are_a_deterministic_prefix_of_the_sorted_entity_index(
+    client, package
+):
+    body = html(client.get("/"))
+    chip_links = extract_links_by_class(body, "chip-list")
+    index_links = extract_links_by_class(body, "entity-index")
+    assert chip_links, "chip-list should be populated for the committed sample"
+
+    by_name = {
+        e.canonical_name: e.entity_id for e in package.entities if e.canonical_name
+    }
+    expected_order = [text for _, text in index_links]
+    chip_names = [text for _, text in chip_links]
+
+    # A prefix of the same alphabetically-sorted list used by the entity
+    # index: proves the chips are a real subset, correctly ordered, and not
+    # hardcoded (any invented name would not appear in expected_order).
+    assert chip_names == expected_order[: len(chip_names)]
+    for href, text in chip_links:
+        assert href == f"/entities/id/{by_name[text]}"
+
+    # Requesting again yields identical chips: no randomness involved.
+    second_links = extract_links_by_class(html(client.get("/")), "chip-list")
+    assert second_links == chip_links
+
+
+def test_try_one_chips_disappear_when_no_named_entities_exist(package_copy):
+    header, rows = read_rows(package_copy / "entities.csv")
+    for row in rows:
+        row["canonical_name"] = ""
+    write_rows(package_copy / "entities.csv", header, rows)
+
+    test_client = create_app(package_copy).test_client()
+    body = html(test_client.get("/"))
+    assert "Try one of these" not in body
+    assert extract_links_by_class(body, "chip-list") == []
+    assert extract_links_by_class(body, "entity-index") == []
+
+
+def test_home_page_has_no_added_filter_form(client):
+    body = html(client.get("/"))
+    assert body.count("<form") == 1
+
+
+def test_templates_never_contain_fabricated_reference_design_claims():
+    fabricated_phrases = (
+        "Signature pairing",
+        "the same logic professional kitchens use",
+        "every pairing comes with a reason",
+        "shared aroma-compound data",
+        "last reviewed against",
+    )
+    files = list(WEB_DIR.glob("templates/*.html"))
+    assert files, "web package should contain templates"
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for phrase in fabricated_phrases:
+            assert phrase not in text, (path, phrase)
+
+
 # ---------------------------------------------------------------------------
 # Successful entity pages: name route and ID route, parity
 # ---------------------------------------------------------------------------

@@ -1,29 +1,45 @@
 {% extends "base.html" %}
 {% block title %}Search{% endblock %}
 {% block content %}
-<h1>Flavor pairing search</h1>
+<section>
+  <p class="eyebrow">A field guide to flavor</p>
+  <h1>Discover what tastes good together</h1>
+  <p>Search the flavor knowledge base to explore documented ingredient pairings, attributes, and affinity groups.</p>
 
-{% if error %}
-<p class="error" role="alert">{{ error }}</p>
+  {% if error %}
+  <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <form action="{{ url_for('web.search') }}" method="get">
+    <label for="name-input">Entity name</label>
+    <input id="name-input" name="name" type="text" value="{{ request.args.get('name', '') }}">
+    <button type="submit">Search</button>
+  </form>
+  <p class="search-hint">
+    Search by the listed ingredient name. Capitalization and surrounding
+    spaces do not matter.
+  </p>
+</section>
+
+{% if entities %}
+<section>
+  <h2>Try one of these</h2>
+  <ul class="chip-list">
+    {% for entity in entities[:5] %}
+    <li><a class="chip" href="{{ url_for('web.entity_by_id', entity_id=entity.entity_id) }}">{{ entity.canonical_name }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
 {% endif %}
 
-<form action="{{ url_for('web.search') }}" method="get">
-  <label for="name-input">Entity name</label>
-  <input id="name-input" name="name" type="text" value="{{ request.args.get('name', '') }}">
-  <button type="submit">Search</button>
-</form>
-<p class="search-hint">
-  Search uses the exact canonical name, ignoring capitalization and surrounding
-  spaces. Spelling variants, plurals, aliases, and partial matches are not
-  applied.
-</p>
-
-<h2>All named entities</h2>
-<ul class="entity-index">
-  {% for entity in entities %}
-  <li><a href="{{ url_for('web.entity_by_id', entity_id=entity.entity_id) }}">{{ entity.canonical_name }}</a></li>
-  {% else %}
-  <li>No named entities available.</li>
-  {% endfor %}
-</ul>
+<section>
+  <h2>All named entities</h2>
+  <ul class="entity-index">
+    {% for entity in entities %}
+    <li><a href="{{ url_for('web.entity_by_id', entity_id=entity.entity_id) }}">{{ entity.canonical_name }}</a></li>
+    {% else %}
+    <li>No named entities available.</li>
+    {% endfor %}
+  </ul>
+</section>
 {% endblock %}
