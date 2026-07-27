@@ -79,6 +79,67 @@ def entity_subject_and_member_of_same_affinity_group(package):
 
 
 @pytest.fixture(scope="module")
+def entity_with_display_name(package):
+    for entity in package.entities:
+        if entity.canonical_name and entity.display_name:
+            return entity
+    raise AssertionError("sample should contain an entity with both names")
+
+
+@pytest.fixture(scope="module")
+def entity_with_attributes(package):
+    for entity in package.entities:
+        if not entity.canonical_name:
+            continue
+        result = package.query(entity.canonical_name)
+        if result.attributes:
+            return entity
+    raise AssertionError("sample should contain a named entity with attributes")
+
+
+@pytest.fixture(scope="module")
+def entity_with_affinity_group(package):
+    for entity in package.entities:
+        if not entity.canonical_name:
+            continue
+        result = package.query(entity.canonical_name)
+        if result.affinities.as_subject or result.affinities.as_member:
+            return entity
+    raise AssertionError("sample should contain a named entity with an affinity group")
+
+
+@pytest.fixture(scope="module")
+def entity_with_reverse_pair_evidence(package):
+    for entity in package.entities:
+        if not entity.canonical_name:
+            continue
+        result = package.query(entity.canonical_name)
+        if result.reverse_pairs:
+            return entity
+    raise AssertionError(
+        "sample should contain a named entity with reverse-pair evidence"
+    )
+
+
+@pytest.fixture(scope="module")
+def fully_populated_pairing_observation(package):
+    for observation in package.observations:
+        if (
+            observation.paired_entity_id is not None
+            and observation.paired_text_raw is not None
+            and observation.strength_label is not None
+            and observation.strength_score is not None
+            and observation.strength_method is not None
+            and observation.normalization_status is not None
+            and observation.review_status is not None
+        ):
+            return observation
+    raise AssertionError(
+        "sample should contain a pairing observation with every optional field populated"
+    )
+
+
+@pytest.fixture(scope="module")
 def client():
     return create_app(SAMPLE_DIR).test_client()
 
@@ -177,6 +238,38 @@ def extract_section(body: str, section_id: str) -> str:
     )
     assert match, f"section id={section_id!r} not found"
     return match.group(1)
+
+
+def extract_section_by_heading(body: str, heading_id: str) -> str:
+    """Like extract_section, but keyed by aria-labelledby, returning the
+    full <section>...</section> markup including the opening tag — needed
+    to assert the section's own stable id, not just its heading's id.
+
+    Not every section carries its own stable id (only the four with a
+    stable-ID requirement do); every section does carry aria-labelledby
+    pointing at its heading, so this works uniformly across all six areas.
+    """
+    match = re.search(
+        rf'<section[^>]*aria-labelledby="{re.escape(heading_id)}".*?</section>',
+        body,
+        re.DOTALL,
+    )
+    assert match, f"section aria-labelledby={heading_id!r} not found"
+    return match.group(0)
+
+
+def extract_first_table_scroll_block(body: str) -> str:
+    match = re.search(
+        r'<div class="table-scroll".*?</div>',
+        body,
+        re.DOTALL,
+    )
+    assert match, "table-scroll wrapper not found"
+    return match.group(0)
+
+
+def extract_hero(body: str) -> str:
+    return body[: body.index('<section id="pairings-as-subject"')]
 
 
 # ---------------------------------------------------------------------------
@@ -362,6 +455,249 @@ def test_affinities_remain_separate_from_pairings(
 
 
 # ---------------------------------------------------------------------------
+# Entity heading: prioritizes display name over the internal entity ID
+# ---------------------------------------------------------------------------
+
+def test_entity_heading_prioritizes_display_name_over_entity_id(
+    client, entity_with_display_name
+):
+    entity = entity_with_display_name
+    body = html(client.get(f"/entities/id/{entity.entity_id}"))
+    assert f"<h1>{entity.display_name}</h1>" in body
+
+
+def test_internal_entity_metadata_is_not_exposed_on_the_public_page(
+    client, entity_with_display_name
+):
+    entity = entity_with_display_name
+    body = html(client.get(f"/entities/id/{entity.entity_id}"))
+    # "Entity record" is specific to the removed disclosure — a future
+    # "Data sources" disclosure using <details> elsewhere is fine and
+    # unaffected by this check.
+    assert "Entity record" not in body
+
+    hero = extract_hero(body)
+    assert entity.display_name in hero
+    if entity.entity_type:
+        assert entity.entity_type in hero
+    assert entity.entity_id not in hero
+    assert "<details" not in hero
+    assert "<dl" not in hero
+    for label in (
+        "Entity ID",
+        "Canonical name",
+        "Parent entity",
+        "Normalization status",
+        "Review status",
+        "Notes",
+    ):
+        assert label not in hero
+
+
+def test_entity_heading_falls_back_to_canonical_name_when_display_name_is_blank(
+    package_copy,
+):
+    header, rows = read_rows(package_copy / "entities.csv")
+    target = next(
+        row for row in rows if row["canonical_name"] and row["display_name"]
+    )
+    target["display_name"] = ""
+    write_rows(package_copy / "entities.csv", header, rows)
+
+    test_client = create_app(package_copy).test_client()
+    body = html(test_client.get(f"/entities/id/{target['entity_id']}"))
+    assert f"<h1>{target['canonical_name']}</h1>" in body
+
+
+def test_entity_heading_falls_back_to_entity_id_when_both_names_are_blank(
+    package_copy,
+):
+    header, rows = read_rows(package_copy / "entities.csv")
+    target = rows[0]
+    target["canonical_name"] = ""
+    target["display_name"] = ""
+    write_rows(package_copy / "entities.csv", header, rows)
+
+    test_client = create_app(package_copy).test_client()
+    body = html(test_client.get(f"/entities/id/{target['entity_id']}"))
+    assert f"<h1>{target['entity_id']}</h1>" in body
+
+
+# ---------------------------------------------------------------------------
+# Field completeness: attributes and affinity groups, after the redesign
+# ---------------------------------------------------------------------------
+
+def test_attribute_fields_are_present(client, package, entity_with_attributes):
+    result = package.query_by_id(entity_with_attributes.entity_id)
+    body = html(client.get(f"/entities/id/{entity_with_attributes.entity_id}"))
+    for attribute in result.attributes:
+        assert attribute.attribute_id in body
+        assert attribute.source_id in body
+        assert attribute.source_record_id in body
+
+
+def test_affinity_group_fields_are_present(
+    client, package, entity_with_affinity_group
+):
+    result = package.query_by_id(entity_with_affinity_group.entity_id)
+    body = html(client.get(f"/entities/id/{entity_with_affinity_group.entity_id}"))
+    for group in (*result.affinities.as_subject, *result.affinities.as_member):
+        assert group.affinity_id in body
+        assert group.source_id in body
+        assert group.source_record_id in body
+        for member in group.members:
+            assert str(member.member_order) in body
+
+
+# ---------------------------------------------------------------------------
+# Full field preservation: every listed PairingResult field, for one real
+# observation and for one reverse-pair result in both directions
+# ---------------------------------------------------------------------------
+
+def test_all_pairing_observation_fields_are_rendered(
+    client, fully_populated_pairing_observation
+):
+    observation = fully_populated_pairing_observation
+    body = html(client.get(f"/entities/id/{observation.subject_entity_id}"))
+    assert observation.observation_id in body
+    assert observation.source_id in body
+    assert observation.source_record_id in body
+    assert observation.subject_entity_id in body
+    assert observation.paired_entity_id in body
+    assert observation.paired_text_raw in body
+    assert observation.strength_label in body
+    assert str(observation.strength_score) in body
+    assert observation.strength_method in body
+    assert observation.normalization_status in body
+    assert observation.review_status in body
+
+
+def test_reverse_pair_evidence_fields_are_rendered(
+    client, package, entity_with_reverse_pair_evidence
+):
+    entity = entity_with_reverse_pair_evidence
+    result = package.query_by_id(entity.entity_id)
+    evidence = result.reverse_pairs[0]
+    body = html(client.get(f"/entities/id/{entity.entity_id}"))
+
+    assert evidence.entity_a in body
+    assert evidence.entity_b in body
+    for observation in (*evidence.observations_a_to_b, *evidence.observations_b_to_a):
+        assert observation.observation_id in body
+        assert observation.source_id in body
+        assert observation.source_record_id in body
+        assert observation.subject_entity_id in body
+        if observation.paired_entity_id is not None:
+            assert observation.paired_entity_id in body
+        if observation.paired_text_raw is not None:
+            assert observation.paired_text_raw in body
+        if observation.strength_label is not None:
+            assert observation.strength_label in body
+        if observation.strength_score is not None:
+            assert str(observation.strength_score) in body
+        if observation.strength_method is not None:
+            assert observation.strength_method in body
+        if observation.normalization_status is not None:
+            assert observation.normalization_status in body
+        if observation.review_status is not None:
+            assert observation.review_status in body
+
+
+# ---------------------------------------------------------------------------
+# Wide evidence tables: horizontal-scroll wrapper present, native table
+# semantics preserved (no display:block on <table> itself)
+# ---------------------------------------------------------------------------
+
+def test_evidence_tables_are_wrapped_for_horizontal_scroll(
+    client, entity_with_observations
+):
+    body = html(client.get(f"/entities/id/{entity_with_observations.entity_id}"))
+    assert 'class="table-scroll"' in body
+
+
+def test_non_empty_evidence_table_has_accessible_scroll_region(
+    client, package, entity_with_observations
+):
+    result = package.query_by_id(entity_with_observations.entity_id)
+    observation = next(iter(result.pairings.as_subject or result.pairings.as_paired))
+    body = html(client.get(f"/entities/id/{entity_with_observations.entity_id}"))
+    block = extract_first_table_scroll_block(body)
+
+    assert 'tabindex="0"' in block
+    assert 'role="region"' in block
+    assert 'aria-label="' in block
+    assert observation.observation_id in block
+
+
+# ---------------------------------------------------------------------------
+# Compact empty sections: stable ID/heading/count preserved, but no table,
+# table headers, or table-scroll wrapper is rendered when a section is empty
+# ---------------------------------------------------------------------------
+
+_EMPTY_SECTION_CASES = (
+    (
+        "pairings-as-subject",
+        "pairings-subject-h",
+        "Pairings — as subject",
+        lambda r: r.pairings.as_subject,
+    ),
+    (
+        "pairings-as-paired",
+        "pairings-paired-h",
+        "Pairings — as paired",
+        lambda r: r.pairings.as_paired,
+    ),
+    (None, "reverse-h", "Reverse-pair evidence", lambda r: r.reverse_pairs),
+    (None, "attributes-h", "Attributes", lambda r: r.attributes),
+    (
+        "affinities-as-subject",
+        "affinities-subject-h",
+        "Affinities — as subject",
+        lambda r: r.affinities.as_subject,
+    ),
+    (
+        "affinities-as-member",
+        "affinities-member-h",
+        "Affinities — as member",
+        lambda r: r.affinities.as_member,
+    ),
+)
+
+
+def _find_entity_with_section_empty(package, accessor):
+    for entity in package.entities:
+        if not entity.canonical_name:
+            continue
+        result = package.query(entity.canonical_name)
+        if not accessor(result):
+            return entity
+    raise AssertionError("sample should contain an entity with this section empty")
+
+
+@pytest.mark.parametrize(
+    "section_id,heading_id,heading_label,accessor",
+    _EMPTY_SECTION_CASES,
+    ids=[case[1] for case in _EMPTY_SECTION_CASES],
+)
+def test_zero_count_section_is_compact(
+    client, package, section_id, heading_id, heading_label, accessor
+):
+    entity = _find_entity_with_section_empty(package, accessor)
+    body = html(client.get(f"/entities/id/{entity.entity_id}"))
+    section = extract_section_by_heading(body, heading_id)
+
+    if section_id is not None:
+        assert f'id="{section_id}"' in section
+    assert f'aria-labelledby="{heading_id}"' in section
+    assert f'id="{heading_id}"' in section
+    assert f"{heading_label} (0)" in section
+    assert "None recorded." in section
+    assert "<table" not in section
+    assert "<th" not in section
+    assert "table-scroll" not in section
+
+
+# ---------------------------------------------------------------------------
 # Null rendering: "—" only in HTML, never Python None
 # ---------------------------------------------------------------------------
 
@@ -540,13 +876,13 @@ def test_html_bodies_are_deterministic_across_apps_and_requests(entity_name):
 # ---------------------------------------------------------------------------
 
 def test_stored_script_like_text_is_escaped(package_copy):
-    header, rows = read_rows(package_copy / "entities.csv")
-    target = next(row for row in rows if row["canonical_name"])
-    target["notes"] = "<script>alert(1)</script>"
-    write_rows(package_copy / "entities.csv", header, rows)
+    header, rows = read_rows(package_copy / "pairing_observations.csv")
+    target = next(row for row in rows if row["paired_text_raw"])
+    target["paired_text_raw"] = "<script>alert(1)</script>"
+    write_rows(package_copy / "pairing_observations.csv", header, rows)
 
     test_client = create_app(package_copy).test_client()
-    response = test_client.get(f"/entities/id/{target['entity_id']}")
+    response = test_client.get(f"/entities/id/{target['subject_entity_id']}")
     body = html(response)
     assert "<script>alert(1)</script>" not in body
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body

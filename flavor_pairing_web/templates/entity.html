@@ -1,25 +1,13 @@
 {% extends "base.html" %}
 {% import "macros.html" as macros %}
-{% block title %}{{ result.entity.entity_id }}{% endblock %}
+{% block title %}{{ result.entity.display_name or result.entity.canonical_name or result.entity.entity_id }}{% endblock %}
 {% block content %}
-<h1>Entity {{ result.entity.entity_id }}</h1>
-
-<dl class="entity-meta">
-  <dt>Canonical name</dt>
-  <dd>{{ result.entity.canonical_name|show }}</dd>
-  <dt>Display name</dt>
-  <dd>{{ result.entity.display_name|show }}</dd>
-  <dt>Entity type</dt>
-  <dd>{{ result.entity.entity_type|show }}</dd>
-  <dt>Parent entity</dt>
-  <dd>{{ result.entity.parent_entity_id|show }}</dd>
-  <dt>Normalization status</dt>
-  <dd>{{ result.entity.normalization_status|show }}</dd>
-  <dt>Review status</dt>
-  <dd>{{ result.entity.review_status|show }}</dd>
-  <dt>Notes</dt>
-  <dd>{{ result.entity.notes|show }}</dd>
-</dl>
+<section>
+  <h1>{{ result.entity.display_name or result.entity.canonical_name or result.entity.entity_id }}</h1>
+  {% if result.entity.entity_type %}
+  <p class="entity-subtitle">{{ result.entity.entity_type }}</p>
+  {% endif %}
+</section>
 
 <section id="pairings-as-subject" aria-labelledby="pairings-subject-h">
   <h2 id="pairings-subject-h">Pairings — as subject ({{ result.pairings.as_subject|length }})</h2>
@@ -42,7 +30,7 @@
     {{ macros.pairing_table(evidence.observations_b_to_a) }}
   </article>
   {% else %}
-  <p>No reverse-pair evidence.</p>
+  <p class="empty-state">None recorded.</p>
   {% endfor %}
 </section>
 
@@ -56,7 +44,7 @@
   {% for group in result.affinities.as_subject %}
   {{ macros.affinity_group(group) }}
   {% else %}
-  <p>None recorded.</p>
+  <p class="empty-state">None recorded.</p>
   {% endfor %}
 </section>
 
@@ -65,7 +53,7 @@
   {% for group in result.affinities.as_member %}
   {{ macros.affinity_group(group) }}
   {% else %}
-  <p>None recorded.</p>
+  <p class="empty-state">None recorded.</p>
   {% endfor %}
 </section>
 {% endblock %}

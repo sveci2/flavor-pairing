@@ -62,7 +62,8 @@ a:hover {
 
 a:focus-visible,
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+.table-scroll:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
@@ -106,6 +107,52 @@ p {
   letter-spacing: 0.08em;
   color: var(--accent);
   margin: 0 0 0.5rem;
+}
+
+.entity-subtitle {
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 700;
+  margin: 0 0 1.25rem;
+}
+
+/* ---------- technical details disclosure ---------- */
+
+details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 1.25rem;
+  margin-top: 1.5rem;
+  background: var(--bg-alt);
+}
+
+details summary {
+  cursor: pointer;
+  padding: 1rem 0;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--fg);
+  list-style: none;
+}
+
+details summary:hover {
+  color: var(--accent);
+}
+
+details summary::-webkit-details-marker {
+  display: none;
+}
+
+details summary::before {
+  content: "+ ";
+  color: var(--accent);
+  font-weight: 700;
+}
+
+details[open] summary::before {
+  content: "– ";
 }
 
 /* ---------- header ---------- */
@@ -313,12 +360,28 @@ button:hover {
 
 /* ---------- tables (pairings, attributes, affinity members) ---------- */
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 0.75rem 0 0;
-  display: block;
+.table-scroll {
   overflow-x: auto;
+  margin: 0.75rem 0 0;
+}
+
+.scroll-hint {
+  display: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 0.75rem 0 0.4rem;
+}
+
+.empty-state {
+  color: var(--muted);
+  font-style: italic;
+  margin: 0.75rem 0 0;
+}
+
+table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
   font-size: 0.9rem;
 }
 
@@ -354,6 +417,33 @@ tbody tr:nth-child(even) {
   background: var(--row-alt);
 }
 
+/* Long free-text fields (paired/attribute/affinity text, provenance) wrap
+   within a constrained width instead of forcing the whole table wider. */
+.cell-wrap {
+  white-space: normal;
+  max-width: 18rem;
+}
+
+.provenance {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* First column stays visible while the rest of a wide table scrolls
+   horizontally, so the row's own identifier is never scrolled out of view. */
+.table-scroll th:first-child,
+.table-scroll td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+
+.table-scroll tbody tr:nth-child(even) td:first-child {
+  background: var(--row-alt);
+}
+
 /* ---------- affinity groups ---------- */
 
 .affinity-group {
@@ -385,6 +475,7 @@ tbody tr:nth-child(even) {
 @media (prefers-reduced-motion: no-preference) {
   a,
   button,
+  summary,
   .entity-index li,
   .candidate-list li {
     transition: color 0.15s ease, background-color 0.15s ease,
@@ -405,7 +496,7 @@ tbody tr:nth-child(even) {
 
 /* ---------- narrow screens ---------- */
 
-@media (max-width: 30rem) {
+@media (max-width: 40rem) {
   main {
     padding: 1.5rem 1rem 2.5rem;
   }
@@ -429,5 +520,17 @@ tbody tr:nth-child(even) {
 
   .affinity-group {
     padding: 1rem;
+  }
+
+  details {
+    padding: 0 1rem;
+  }
+
+  .cell-wrap {
+    max-width: 10rem;
+  }
+
+  .scroll-hint {
+    display: block;
   }
 }
