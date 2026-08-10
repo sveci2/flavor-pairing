@@ -75,34 +75,19 @@ Python 3.9-compatible standard library plus the flavor_pairing package.
 from __future__ import annotations
 
 import argparse
-import csv
-import os
-import shutil
-import sqlite3
 import sys
 import tempfile
-from collections import Counter
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))  # allow `python3 scripts/regenerate_sample.py`
 
+from flavor_pairing import pipeline
 from flavor_pairing.config.loaders import load_config
 from flavor_pairing.ingest import rights
-from flavor_pairing.ingest.raw_ingest import ingest_file
-from flavor_pairing.normalize.affinities import normalize_affinities
-from flavor_pairing.normalize.entities import MACHINE_MAPPING_STATUSES
-from flavor_pairing.normalize.pipeline import normalize_source
-from flavor_pairing.parse.row_parser import parse_source
-from flavor_pairing.store import csv_io, db
-from flavor_pairing.validation import (
-    CONFIG_FILES,
-    EXPECTED_FILES,
-    validate_sample_package,
-)
+from flavor_pairing.validation import EXPECTED_FILES
 
 DEFAULT_INPUT_DIR = REPO_ROOT / "data" / "sample_input"
 DEFAULT_DECISION_DIR = REPO_ROOT / "data" / "sample"
@@ -110,60 +95,20 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT / "data" / "sample"
 
 PRIVATE_PATH_MARKER = "imports_private"
 
-# Decision tables imported into the working store, in FK-safe order.
-IMPORTED_DECISION_TABLES: Tuple[str, ...] = ("sources", "entities", "entity_source_names")
-
-# Files copied verbatim from --decision-dir into the temporary complete
-# package (and into a self-contained --output): the five configuration
-# files plus the human-owned, never-regenerated entities.csv.
-PASSTHROUGH_FILES: Tuple[str, ...] = CONFIG_FILES + ("entities.csv",)
-
-# The seven exported tables (approved CP7 decision 1): six generated tables
-# plus the durable mixed mapping table. entities.csv is NEVER exported.
-EXPORTED_TABLES: Tuple[str, ...] = (
-    "entity_source_names",
-    "raw_source_rows",
-    "parsed_source_rows",
-    "entity_attributes",
-    "pairing_observations",
-    "affinity_groups",
-    "affinity_members",
-)
-
-# entity_source_names fields that carry the decision (bootstrap conflict
-# detection); source_name_id is identity, not decision content.
-MAPPING_DECISION_FIELDS: Tuple[str, ...] = ("entity_id", "normalization_status", "notes")
+# Re-exported for backward compatibility with existing callers/tests that
+# reference these by their historical names on this module.
+BootstrapSummary = pipeline.BootstrapSummary
+RegenReport = pipeline.PipelineReport
 
 # Fixed epoch so run IDs/timestamps are deterministic and repeated
-# regenerations are byte-identical.
+# regenerations are byte-identical. Sample regeneration is a reproducible-
+# build tool (this is what --check compares against); the private importer
+# deliberately does not share this — see import_private_pairing_source.py.
 CLOCK_EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 class RegenError(Exception):
     """Sample regeneration cannot proceed safely."""
-
-
-@dataclass(frozen=True)
-class BootstrapSummary:
-    """Before/after accounting for the one-time legacy mapping migration."""
-
-    total_rows: int
-    unique_keys: int
-    duplicates_retired: int
-    preserved_statuses: Dict[str, int]
-
-
-@dataclass
-class RegenReport:
-    source_ids: List[str]
-    export_counts: Dict[str, int]
-    drift: List[str] = field(default_factory=list)
-    validation_errors: List[str] = field(default_factory=list)
-    bootstrap: Optional[BootstrapSummary] = None
-
-    @property
-    def ok(self) -> bool:
-        return not self.drift and not self.validation_errors
 
 
 def _fixed_clock(start: datetime = CLOCK_EPOCH, step_seconds: int = 1):
@@ -215,103 +160,6 @@ def _discover_inputs(input_dir: Path, config) -> List[Tuple[str, Path]]:
     return pairs
 
 
-def _build_bootstrap_seed(
-    legacy_path: Path, run_dir: Path
-) -> Tuple[Path, BootstrapSummary]:
-    """Deduplicate the legacy mapping file into a temporary migration seed.
-
-    The committed file is only read, never modified. Duplicates that agree
-    on every decision-bearing field collapse to the row with the lowest
-    source_name_id (deterministic); any disagreement aborts for human
-    review.
-    """
-    spec = csv_io.TABLES["entity_source_names"]
-    with legacy_path.open(newline="", encoding="utf-8-sig") as handle:
-        reader = csv.DictReader(handle)
-        rows = [
-            {key: (value or "") for key, value in row.items() if key is not None}
-            for row in reader
-        ]
-
-    grouped: Dict[Tuple[str, str, str], List[Dict[str, str]]] = {}
-    for row in rows:
-        key = (row["source_id"], row["source_text"], row["source_role"])
-        grouped.setdefault(key, []).append(row)
-
-    retained: List[Dict[str, str]] = []
-    duplicates_retired = 0
-    for key in sorted(grouped):
-        group = sorted(grouped[key], key=lambda row: row["source_name_id"])
-        first = group[0]
-        for other in group[1:]:
-            conflicts = [
-                (field_name, first[field_name], other[field_name])
-                for field_name in MAPPING_DECISION_FIELDS
-                if first[field_name] != other[field_name]
-            ]
-            if conflicts:
-                described = "; ".join(
-                    f"{field_name}: {a!r} vs {b!r}" for field_name, a, b in conflicts
-                )
-                raise RegenError(
-                    f"entity_source_names.csv: duplicate rows for key {key} "
-                    f"disagree on decision-bearing field(s) ({described}); "
-                    f"resolve this conflict by human review before bootstrapping"
-                )
-        duplicates_retired += len(group) - 1
-        retained.append(first)
-
-    seed_path = run_dir / "bootstrap_entity_source_names.csv"
-    with seed_path.open("w", newline="", encoding="utf-8-sig") as handle:
-        writer = csv.writer(handle, lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
-        writer.writerow(spec.columns)
-        for row in retained:
-            writer.writerow([row[column] for column in spec.columns])
-
-    preserved = Counter(
-        row["normalization_status"]
-        for row in retained
-        if row["normalization_status"] not in MACHINE_MAPPING_STATUSES
-    )
-    summary = BootstrapSummary(
-        total_rows=len(rows),
-        unique_keys=len(retained),
-        duplicates_retired=duplicates_retired,
-        preserved_statuses=dict(sorted(preserved.items())),
-    )
-    return seed_path, summary
-
-
-def _preflight_destination(output_dir: Path, decision_dir: Path) -> bool:
-    """Check the destination BEFORE any copy; returns same_as_decision_dir.
-
-    Rejects unexpected CSVs (stale/unknown outputs) so a failure cannot
-    leave the destination partially modified, and confirms the passthrough
-    files are present when regenerating in place.
-    """
-    same = output_dir.resolve() == Path(decision_dir).resolve()
-    if output_dir.exists():
-        present = {path.name for path in output_dir.glob("*.csv")}
-        unexpected = sorted(present - set(EXPECTED_FILES))
-        if unexpected:
-            raise RegenError(
-                f"destination {output_dir} contains unexpected CSV files "
-                f"{unexpected}; refusing to modify a directory holding stale "
-                f"or unknown outputs"
-            )
-        if same:
-            missing = [name for name in PASSTHROUGH_FILES if name not in present]
-            if missing:
-                raise RegenError(
-                    f"destination {output_dir} is missing passthrough file(s) "
-                    f"{missing}; the decision directory must hold the complete "
-                    f"configuration and entities.csv"
-                )
-    elif same:
-        raise RegenError(f"decision directory {decision_dir} does not exist")
-    return same
-
-
 def regenerate(
     input_dir: Path,
     decision_dir: Path,
@@ -325,7 +173,13 @@ def regenerate(
 
     The actual run directory is always a fresh ``TemporaryDirectory`` —
     optionally created under ``scratch_parent`` — and is removed after
-    success or failure alike.
+    success or failure alike. This function keeps every path-safety check
+    (below) and every public-safe-source check (in ``_discover_inputs``)
+    exactly as before; the reusable pipeline mechanism itself now lives in
+    ``flavor_pairing.pipeline`` (no path-safety policy of any kind), shared
+    with ``scripts/import_private_pairing_source.py`` — see that module's
+    docstring for why the policy is never duplicated or weakened by sharing
+    the mechanism.
     """
     _reject_private_path("input", input_dir)
     _reject_private_path("decision", decision_dir)
@@ -333,157 +187,25 @@ def regenerate(
     _reject_private_path("scratch", scratch_parent)
     if scratch_parent is not None:
         Path(scratch_parent).mkdir(parents=True, exist_ok=True)
+    config = load_config(decision_dir)
+    inputs = _discover_inputs(input_dir, config)
+    clock = _fixed_clock()
     with tempfile.TemporaryDirectory(
         prefix="flavor_pairing_regen_",
         dir=str(scratch_parent) if scratch_parent is not None else None,
     ) as temp_dir:
-        return _regenerate_in(
-            Path(temp_dir), input_dir, decision_dir, output_dir, check,
-            bootstrap_legacy_mappings,
-        )
-
-
-def _regenerate_in(
-    run_dir: Path,
-    input_dir: Path,
-    decision_dir: Path,
-    output_dir: Path,
-    check: bool,
-    bootstrap_legacy_mappings: bool,
-) -> RegenReport:
-    output_dir = Path(output_dir)
-    config = load_config(decision_dir)
-    inputs = _discover_inputs(input_dir, config)
-
-    bootstrap_summary: Optional[BootstrapSummary] = None
-    mapping_spec = csv_io.TABLES["entity_source_names"]
-    mapping_import_path = decision_dir / mapping_spec.template_filename
-    if bootstrap_legacy_mappings:
-        mapping_import_path, bootstrap_summary = _build_bootstrap_seed(
-            decision_dir / mapping_spec.template_filename, run_dir
-        )
-
-    connection = db.open_database(run_dir / "working.sqlite")
-    try:
-        for table in IMPORTED_DECISION_TABLES:
-            spec = csv_io.TABLES[table]
-            path = (
-                mapping_import_path
-                if table == "entity_source_names"
-                else decision_dir / spec.template_filename
-            )
-            try:
-                csv_io.import_table(connection, spec, path)
-            except sqlite3.IntegrityError as exc:
-                raise RegenError(
-                    f"{spec.template_filename} could not be imported strictly "
-                    f"({exc}); if this is the known legacy duplicated mapping "
-                    f"file, rerun once with --bootstrap-legacy-mappings"
-                ) from exc
-
-        entities_before = [
-            tuple(row)
-            for row in connection.execute("SELECT * FROM entities ORDER BY entity_id")
-        ]
-
-        clock = _fixed_clock()
-        for source_id, input_csv in inputs:
-            ingest_file(
-                config,
-                source_id,
-                input_csv,
-                connection,
-                private_ledger_root=run_dir / "ledger_private",
-                public_ledger_root=run_dir / "ledger_public",
+        try:
+            return pipeline.build_package(
+                Path(temp_dir),
+                inputs,
+                decision_dir,
+                output_dir,
+                check=check,
                 clock=clock,
+                bootstrap_legacy_mappings=bootstrap_legacy_mappings,
             )
-            parse_source(connection, config, source_id)
-            normalize_source(connection, config, source_id)
-            normalize_affinities(connection, config, source_id)
-
-        entities_after = [
-            tuple(row)
-            for row in connection.execute("SELECT * FROM entities ORDER BY entity_id")
-        ]
-        if entities_before != entities_after:
-            raise RegenError(
-                "entities table changed during regeneration; entities.csv is an "
-                "immutable reviewed input and normalization must never alter it"
-            )
-
-        # Assemble the COMPLETE package in the run directory.
-        package_dir = run_dir / "package"
-        package_dir.mkdir()
-        for name in PASSTHROUGH_FILES:
-            shutil.copyfile(decision_dir / name, package_dir / name)
-        export_counts: Dict[str, int] = {}
-        for table in EXPORTED_TABLES:
-            spec = csv_io.TABLES[table]
-            export_counts[spec.template_filename] = csv_io.export_table(
-                connection, spec, package_dir / spec.template_filename
-            )
-    finally:
-        connection.close()
-
-    report = RegenReport(
-        source_ids=[source_id for source_id, _ in inputs],
-        export_counts=export_counts,
-        bootstrap=bootstrap_summary,
-    )
-
-    # Validate the freshly built complete package BEFORE touching anything.
-    result = validate_sample_package(package_dir)
-    if result.errors:
-        report.validation_errors = list(result.errors)
-        return report
-
-    exported_names = [csv_io.TABLES[table].template_filename for table in EXPORTED_TABLES]
-
-    if check:
-        for name in exported_names:
-            committed = output_dir / name
-            if not committed.is_file():
-                report.drift.append(f"{name}: missing from {output_dir}")
-            elif committed.read_bytes() != (package_dir / name).read_bytes():
-                report.drift.append(f"{name}: content differs from regenerated output")
-        present = (
-            {path.name for path in output_dir.glob("*.csv")}
-            if output_dir.exists()
-            else set()
-        )
-        for name in sorted(present - set(EXPECTED_FILES)):
-            report.drift.append(
-                f"{name}: unexpected CSV in {output_dir} (stale generated file?)"
-            )
-        # The committed destination must itself be a complete, valid
-        # canonical package — not merely byte-equal on the exported files.
-        destination = validate_sample_package(output_dir)
-        report.validation_errors = list(destination.errors)
-        return report
-
-    # Normal mode: preflight the destination, then stage and replace
-    # (staged per-file atomic replacement; see module docstring — not
-    # transactional across files).
-    same_as_decision = _preflight_destination(output_dir, decision_dir)
-    names_to_copy = (
-        exported_names if same_as_decision else list(PASSTHROUGH_FILES) + exported_names
-    )
-    output_dir.mkdir(parents=True, exist_ok=True)
-    stage_dir = Path(
-        tempfile.mkdtemp(prefix=".regen_stage_", dir=str(output_dir.parent))
-    )
-    try:
-        for name in names_to_copy:
-            shutil.copyfile(package_dir / name, stage_dir / name)
-        for name in names_to_copy:
-            os.replace(stage_dir / name, output_dir / name)
-    finally:
-        shutil.rmtree(stage_dir, ignore_errors=True)
-
-    # Final destination validation.
-    final = validate_sample_package(output_dir)
-    report.validation_errors = list(final.errors)
-    return report
+        except pipeline.PipelineError as exc:
+            raise RegenError(str(exc)) from exc
 
 
 def main(argv: Optional[List[str]] = None) -> int:
