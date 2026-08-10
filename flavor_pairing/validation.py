@@ -59,8 +59,10 @@ from flavor_pairing.normalize.entities import (
     ENTITY_TYPES,
     NORMALIZATION_STATUS_AUTO_MAPPED,
     NORMALIZATION_STATUS_HUMAN_MAPPED,
+    NORMALIZATION_STATUS_MACHINE_PROPOSED,
     NORMALIZATION_STATUS_UNRESOLVED,
     REVIEW_STATUSES,
+    REVIEW_STATUS_NEEDS_REVIEW,
     REVIEW_STATUS_REJECTED,
     ROLE_AFFINITY_MEMBER,
     ROLE_PAIRING_ENTRY,
@@ -359,6 +361,20 @@ def validate_sample_package(
             errors.append(
                 f"entities.csv: entity '{row['entity_id']}' has undocumented "
                 f"entity_type '{row['entity_type']}'"
+            )
+        # Narrow check for the one machine-owned entities.csv status: any
+        # other normalization_status value (human_mapped, or an
+        # unrecognized/legacy value) is left untouched by design — decision
+        # tables are otherwise lenient here (see the module docstring).
+        if (
+            row["normalization_status"] == NORMALIZATION_STATUS_MACHINE_PROPOSED
+            and row["review_status"] != REVIEW_STATUS_NEEDS_REVIEW
+        ):
+            errors.append(
+                f"entities.csv: entity '{row['entity_id']}' has "
+                f"normalization_status 'machine_proposed' but review_status "
+                f"'{row['review_status']}' (machine-proposed entities are never "
+                f"already reviewed)"
             )
     errors.extend(_parent_cycle_errors(entities))
 

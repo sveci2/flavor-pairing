@@ -27,6 +27,7 @@ Content-Security-Policy header; JSON responses are left untouched.
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Optional, Union
@@ -79,18 +80,43 @@ def resolve_package_dir(package_dir: Optional[Union[str, Path]] = None) -> Path:
 
 
 def create_app(package_dir: Optional[Union[str, Path]] = None) -> Flask:
-    directory = resolve_package_dir(package_dir)
-    app = Flask(__name__)
-    app.json.sort_keys = True
-    app.json.ensure_ascii = False
+    """Resolve, load, and serve one package snapshot (see module docstring).
 
+    Always goes through :func:`resolve_package_dir` — never bypassed or
+    weakened here — so a path into the private-data marker is refused
+    before anything is read. A load failure degrades to a package-less app
+    rather than raising: the detailed ``QueryError`` (which may contain
+    filesystem paths) is logged server-side only and never reaches a
+    response body.
+    """
+    directory = resolve_package_dir(package_dir)
     try:
         package: Optional[FlavorPackage] = FlavorPackage.load(directory)
     except QueryError as exc:
         # Server log only; QueryError text may contain filesystem paths,
         # which must never reach a response body.
-        app.logger.error("flavor package failed to load: %s", exc)
+        logging.getLogger(__name__).error("flavor package failed to load: %s", exc)
         package = None
+    return _build_app(package)
+
+
+def _build_app(package: Optional[FlavorPackage]) -> Flask:
+    """Assemble a Flask app around an already-resolved package snapshot.
+
+    Private/internal — every normal caller goes through :func:`create_app`,
+    which resolves and loads the package via :func:`resolve_package_dir`
+    (refusing any path into the private-data marker) before calling this. The one
+    exception is ``scripts/run_private_web.py``, a local-only launcher that
+    loads a private package directly with :meth:`FlavorPackage.load` and
+    calls this function instead of ``create_app`` — deliberately never
+    calling, and therefore never weakening, ``resolve_package_dir``'s
+    guard. This function itself has no path-safety opinion of any kind;
+    that policy lives entirely in its two callers.
+    """
+    app = Flask(__name__)
+    app.json.sort_keys = True
+    app.json.ensure_ascii = False
+
     app.extensions[EXTENSION_KEY] = package
 
     app.register_blueprint(api_v1, url_prefix="/api/v1")

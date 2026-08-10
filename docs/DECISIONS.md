@@ -261,3 +261,85 @@ do human review decisions live, and how do they survive regeneration?
   (`docs/DATA_FOUNDATION_PLAN.md` §7).
 - A dedicated test (`test_review_durability.py`) runs the pipeline, applies a simulated human
   resolution, reruns, and asserts the resolution survives untouched.
+
+---
+
+## K. CP12A Phase 1: private pairing import scope, entity seeding, and ledger persistence
+
+**Question:** A real private pairing source (e.g. a personal, rights-restricted extraction under
+`data/imports_private/`) has no pre-existing `entities.csv`, is not project-owned so it cannot go
+through `scripts/regenerate_sample.py`, and — for at least one candidate source — is split across
+two differently-shaped files: a normalized one-pairing-per-row file, and a separate consolidated
+per-subject file that bundles descriptive attributes together with multiple pairing-strength-tier
+lists in denormalized columns (a "profile" export). How should the private importer be scoped, and
+where does its operational history live?
+
+**Decision:**
+
+- **Shared mechanism, opposite path policy.** `scripts/import_private_pairing_source.py` uses
+  `flavor_pairing.pipeline.build_package` — the same extracted mechanism
+  `scripts/regenerate_sample.py` uses — so neither caller duplicates or silently weakens the
+  ingest/parse/normalize/affinities/export/validate/write sequence. Regeneration's path guard
+  rejects any path inside the private marker; the private importer's guard
+  (`_require_private_path`) is the exact mirror image, rejecting any path (input, decision dir,
+  output dir, ledger root, reports dir, scratch dir) that does **not** resolve inside
+  `data/imports_private/`. Neither guard lives in `flavor_pairing/pipeline.py` itself, which
+  remains policy-neutral by design.
+- **Phase 1 scope is pairings only.** The importer takes one explicitly-named input file per run —
+  it never globs a directory the way `regenerate_sample.py`'s `--input-dir` discovery does — so a
+  differently-shaped sibling file can never be swept in by accident. Before anything is ingested,
+  the input file's header is checked against the caller-supplied `--subject-column`/
+  `--object-column`; a file that does not actually have that pair of columns (structurally what a
+  denormalized "profile" export looks like) is refused with a clear error rather than silently
+  misread. No source-format allowlist is hard-coded — per `CLAUDE.md`, nothing here may hard-code a
+  source ID, format, or row count — the guard is purely structural (does this file have the two
+  declared columns), so it applies to any future pairing-shaped source without code changes.
+- **Entities are seeded, never guessed.** `normalize_source` never creates entities (see
+  `flavor_pairing/normalize/entities.py`'s module docstring), so a real pairing source needs
+  something to populate `entities.csv` first. `flavor_pairing/normalize/bulk_propose.py` derives
+  one machine-proposed entity per distinct casefold identity in the input file's own
+  subject/object vocabulary, choosing a canonical spelling deterministically (subject-preference,
+  then frequency, then alphabetical — never invented) and recording every multi-spelling decision
+  to a collision report for human review. Every proposed entity is
+  `normalization_status = machine_proposed`, `review_status = needs_review`, and blank
+  `entity_type` (no type judgement is attempted) — never `human_mapped`, matching
+  `propose_machine_entity`'s guarantees. This step runs directly against `decision_dir/entities.csv`
+  on disk, strictly *before* the shared pipeline runs (which asserts `entities.csv` is unchanged
+  *during* its own run), and is idempotent: rerunning against the same or updated input only adds
+  entities for identities not already present.
+- **The collision report lives outside both `decision_dir` and `output_dir`** (a dedicated
+  `--reports-dir`, default `data/imports_private/reports/`), never inside either — `pipeline.
+  build_package`'s destination preflight rejects any CSV in `output_dir` it does not recognize as
+  one of the canonical package files, and writing the report into `decision_dir` would trip the
+  same check whenever `decision_dir == output_dir`.
+- **The ledger is real and must be persisted, not ephemeral.** `flavor_pairing.pipeline.
+  build_package` originally hard-coded its ledger roots to temporary subdirectories under its own
+  `run_dir` — correct for `regenerate_sample.py` (a reproducible-build tool whose per-run ledger is
+  deliberately thrown away) but wrong for a real source with real ingestion history to keep
+  (`docs/SCHEMA.md` §11: `data/imports_private/ledger/<source_id>/`, gitignored, must survive
+  deletion of the working database). `build_package` gained optional
+  `private_ledger_root`/`public_ledger_root` parameters, defaulting to the original ephemeral
+  behavior (so `regenerate_sample.py` and its tests are unaffected) but letting the private
+  importer pass its own persistent root explicitly.
+- **This importer is only for non-public-safe sources.** It refuses (with a message pointing at
+  `scripts/regenerate_sample.py` instead) any source whose registered `rights_status` is
+  public-safe (`flavor_pairing.ingest.rights.is_public_safe`) — a public/project-owned source
+  belongs in the public regeneration tool, not the private one.
+- **The private local web launcher (`scripts/run_private_web.py`) is the one sanctioned exception**
+  to `flavor_pairing_api.app.create_app`'s `resolve_package_dir` guard, which refuses any
+  private-marker path by design for the public API. The launcher loads a private package directly
+  with `FlavorPackage.load` and calls the shared, path-policy-neutral `_build_app(package)` helper
+  instead of `create_app` — never calling, and therefore never weakening, `resolve_package_dir`.
+  Its own guard is the mirror-image private-path check. It always binds `host="127.0.0.1"` with
+  `debug=False` and `use_reloader=False` — no debugger pin, no reloader, no exposure beyond the
+  local machine — and, unlike `create_app`, raises immediately on a load failure rather than
+  degrading to a package-less app, since it serves exactly one developer rather than a shared
+  server.
+- **No counts are hard-coded anywhere in the importer.** Every number it reports —
+  distinct identities, entities created, collision groups, exported row counts — comes from
+  `BulkProposeSummary`/`PipelineReport`, computed at run time from whatever the caller actually
+  points it at.
+- Tests (`tests/test_private_import.py`, `tests/test_private_web_launcher.py`) use only synthetic,
+  format-neutral fixtures (`conftest.py`'s `fmt_alpha`/`col_subject`/`col_entry`, or the committed
+  public sample package) inside temporary directories nested under a literal `imports_private`
+  component — never real private-source data, and no dependency on Git metadata.

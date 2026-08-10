@@ -30,12 +30,27 @@ machine-owned null rows. ``source_name_id``, ``source_id``, ``source_text``,
 and ``source_role`` are never changed on any existing row; no decision row
 is ever deleted; ``entities`` is never automatically updated or deleted.
 
-:func:`create_reviewed_entity` is the only entity-creation path. It records
-an explicit reviewed decision supplied by the caller (who provides the
-``entity_id``); it is never invoked by ``normalize_source``. Without
-supported type evidence the type stays ``'unknown'`` — never inferred as
-ingredient, technique, or anything else — and ``display_name`` may stay
-NULL rather than inventing cosmetics.
+There are exactly two entity-creation paths, and both are explicit —
+``normalize_source`` never creates an entity itself:
+
+- :func:`create_reviewed_entity` records an explicit **human** decision
+  supplied by the caller (who provides the ``entity_id``).
+  ``normalization_status`` is always ``'human_mapped'`` — this status must
+  never be written for anything a human did not actually decide. Without
+  supported type evidence the type stays ``'unknown'`` (the documented
+  parser/normalizer default; see ``docs/DECISIONS.md`` §C) and
+  ``display_name`` may stay NULL rather than inventing cosmetics.
+- :func:`propose_machine_entity` records an explicit **machine** proposal —
+  bulk, deterministic entity creation derived from source vocabulary (e.g.
+  the union of pairing subject/object text), pending human confirmation.
+  ``normalization_status`` is always ``'machine_proposed'`` (never
+  ``'human_mapped'`` — that would be a false provenance statement) and
+  ``review_status`` is always ``'needs_review'`` (not a caller parameter:
+  nothing proposed this way has been reviewed). Unlike the parser/
+  normalizer path, no type evaluation is attempted at all here, so
+  ``entity_type`` defaults to blank (``None``), not ``'unknown'`` — blank
+  honestly means "no determination was made," where ``'unknown'`` would
+  imply a classification was attempted and came up empty.
 """
 
 from __future__ import annotations
@@ -52,6 +67,7 @@ __all__ = [
     "MACHINE_MAPPING_STATUSES",
     "NORMALIZATION_STATUS_AUTO_MAPPED",
     "NORMALIZATION_STATUS_HUMAN_MAPPED",
+    "NORMALIZATION_STATUS_MACHINE_PROPOSED",
     "NORMALIZATION_STATUS_UNRESOLVED",
     "REVIEW_STATUSES",
     "REVIEW_STATUS_APPROVED",
@@ -67,6 +83,7 @@ __all__ = [
     "ResolutionCounts",
     "create_reviewed_entity",
     "is_machine_mapping_status",
+    "propose_machine_entity",
     "resolve_source_names",
     "source_name_id_for",
 ]
@@ -83,6 +100,12 @@ SOURCE_ROLES = frozenset({ROLE_SUBJECT, ROLE_PAIRING_ENTRY, ROLE_AFFINITY_MEMBER
 NORMALIZATION_STATUS_UNRESOLVED = "unresolved"
 NORMALIZATION_STATUS_AUTO_MAPPED = "auto_mapped"
 NORMALIZATION_STATUS_HUMAN_MAPPED = "human_mapped"
+# entities.csv's own normalization_status vocabulary (distinct from the
+# entity_source_names mapping-outcome vocabulary above, though it shares
+# the human_mapped value/spelling for consistency). A bulk, deterministic
+# machine proposal is not a human decision and must never claim to be one —
+# see propose_machine_entity().
+NORMALIZATION_STATUS_MACHINE_PROPOSED = "machine_proposed"
 # The exact machine-editable set (approved CP5 decision 5). Anything else —
 # human_mapped or an unrecognized value — is human-owned; fail closed.
 MACHINE_MAPPING_STATUSES = frozenset({None, NORMALIZATION_STATUS_UNRESOLVED,
@@ -201,6 +224,69 @@ def create_reviewed_entity(
             parent_entity_id,
             NORMALIZATION_STATUS_HUMAN_MAPPED,
             review_status,
+            notes,
+        ),
+    )
+    connection.commit()
+
+
+def propose_machine_entity(
+    connection: sqlite3.Connection,
+    *,
+    entity_id: str,
+    canonical_name: str,
+    entity_type: Optional[str] = None,
+    display_name: Optional[str] = None,
+    parent_entity_id: Optional[str] = None,
+    notes: Optional[str] = None,
+) -> None:
+    """Record one machine-proposed entity, pending human review.
+
+    Unlike :func:`create_reviewed_entity` (a human-owned decision), this is
+    the path for bulk, deterministic entity proposals derived from source
+    vocabulary (e.g. the union of pairing subject/object text). The caller
+    still supplies ``entity_id`` — this helper generates nothing on its
+    own — but the recorded status is honest about what actually happened:
+
+    - ``normalization_status`` is always ``'machine_proposed'``, never
+      ``'human_mapped'`` (that value must only ever record an actual human
+      decision).
+    - ``review_status`` is always ``'needs_review'`` — not a parameter,
+      since nothing proposed this way has been reviewed by anyone.
+    - ``entity_type`` defaults to ``None`` (blank), not ``'unknown'``: no
+      type evaluation is attempted here at all, so leaving it unset is
+      honest, where ``'unknown'`` would imply a classification was
+      attempted (see the module docstring and ``docs/DECISIONS.md`` §C).
+    """
+    if not entity_id or not entity_id.strip():
+        raise NormalizeError("propose_machine_entity: entity_id must not be blank")
+    if not canonical_name or not canonical_name.strip():
+        raise NormalizeError("propose_machine_entity: canonical_name must not be blank")
+    if entity_type is not None and entity_type not in ENTITY_TYPES:
+        raise NormalizeError(
+            f"propose_machine_entity: invalid entity_type '{entity_type}'; "
+            f"expected None or one of {sorted(ENTITY_TYPES)}"
+        )
+    existing = connection.execute(
+        "SELECT entity_id FROM entities WHERE entity_id = ?", (entity_id,)
+    ).fetchone()
+    if existing is not None:
+        raise NormalizeError(
+            f"propose_machine_entity: entity_id '{entity_id}' already exists; "
+            f"existing entities are never overwritten"
+        )
+    connection.execute(
+        "INSERT INTO entities (entity_id, canonical_name, display_name, entity_type, "
+        "parent_entity_id, normalization_status, review_status, notes) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            entity_id,
+            canonical_name,
+            display_name,
+            entity_type,
+            parent_entity_id,
+            NORMALIZATION_STATUS_MACHINE_PROPOSED,
+            REVIEW_STATUS_NEEDS_REVIEW,
             notes,
         ),
     )

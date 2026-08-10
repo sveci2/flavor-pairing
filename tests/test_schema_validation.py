@@ -169,6 +169,32 @@ def test_parent_entity_cycle_fails(package):
     assert_error(package, "parent_entity_id cycle")
 
 
+def test_machine_proposed_entity_requires_needs_review_status(package):
+    header, rows = read_rows(package / "entities.csv")
+    rows[0]["normalization_status"] = "machine_proposed"
+    rows[0]["review_status"] = "approved"
+    write_rows(package / "entities.csv", header, rows)
+    assert_error(package, "machine-proposed entities are never already reviewed")
+
+
+def test_machine_proposed_entity_with_needs_review_passes(package):
+    header, rows = read_rows(package / "entities.csv")
+    rows[0]["normalization_status"] = "machine_proposed"
+    rows[0]["review_status"] = "needs_review"
+    write_rows(package / "entities.csv", header, rows)
+    assert errors_of(package) == []
+
+
+def test_unrelated_legacy_normalization_status_is_still_lenient(package):
+    # The committed sample already uses 'demo_auto_mapped' (an
+    # unenumerated legacy value) — confirms the narrow machine_proposed
+    # check does not tighten entities.csv's normalization_status leniency
+    # for any other value.
+    header, rows = read_rows(package / "entities.csv")
+    assert rows[0]["normalization_status"] == "demo_auto_mapped"
+    assert errors_of(package) == []
+
+
 # ---------------------------------------------------------------------------
 # Affinity member ordering and token fidelity
 # ---------------------------------------------------------------------------

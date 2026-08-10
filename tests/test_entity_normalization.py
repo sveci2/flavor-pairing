@@ -18,9 +18,11 @@ from flavor_pairing.normalize.entities import (
     ENTITY_TYPE_UNKNOWN,
     NORMALIZATION_STATUS_AUTO_MAPPED,
     NORMALIZATION_STATUS_HUMAN_MAPPED,
+    NORMALIZATION_STATUS_MACHINE_PROPOSED,
     NORMALIZATION_STATUS_UNRESOLVED,
     NormalizeError,
     create_reviewed_entity,
+    propose_machine_entity,
 )
 from flavor_pairing.normalize.pipeline import normalize_source
 from flavor_pairing.parse.row_parser import parse_source
@@ -289,8 +291,54 @@ def test_create_reviewed_entity_validates_type_and_status(conn):
         create_reviewed_entity(conn, entity_id="  ", canonical_name="x")
 
 
-def test_normalize_layer_has_exactly_one_entity_insert_path():
-    """INSERT INTO entities exists only in the reviewed-creation helper."""
+def test_propose_machine_entity_stores_machine_proposed_and_needs_review(conn):
+    propose_machine_entity(
+        conn,
+        entity_id="ent_ginger",
+        canonical_name="GINGER",
+        display_name="GINGER",
+    )
+    row = conn.execute("SELECT * FROM entities WHERE entity_id = 'ent_ginger'").fetchone()
+    assert row["canonical_name"] == "GINGER"
+    assert row["normalization_status"] == NORMALIZATION_STATUS_MACHINE_PROPOSED
+    assert row["normalization_status"] != NORMALIZATION_STATUS_HUMAN_MAPPED
+    assert row["review_status"] == "needs_review"
+
+
+def test_propose_machine_entity_defaults_type_blank_not_unknown(conn):
+    propose_machine_entity(conn, entity_id="ent_mystery", canonical_name="mystery item")
+    row = conn.execute(
+        "SELECT * FROM entities WHERE entity_id = 'ent_mystery'"
+    ).fetchone()
+    assert row["entity_type"] is None
+    assert row["entity_type"] != ENTITY_TYPE_UNKNOWN
+    assert row["display_name"] is None
+
+
+def test_propose_machine_entity_rejects_duplicate_without_overwriting(conn):
+    propose_machine_entity(conn, entity_id="ent_dup", canonical_name="original")
+    before = conn.execute("SELECT * FROM entities WHERE entity_id = 'ent_dup'").fetchone()
+    with pytest.raises(NormalizeError, match=r"already exists"):
+        propose_machine_entity(conn, entity_id="ent_dup", canonical_name="replacement")
+    after = conn.execute("SELECT * FROM entities WHERE entity_id = 'ent_dup'").fetchone()
+    assert tuple(before) == tuple(after)
+
+
+def test_propose_machine_entity_validates_entity_id_and_type(conn):
+    with pytest.raises(NormalizeError, match=r"entity_id must not be blank"):
+        propose_machine_entity(conn, entity_id="  ", canonical_name="x")
+    with pytest.raises(NormalizeError, match=r"invalid entity_type"):
+        propose_machine_entity(conn, entity_id="ent_x", canonical_name="x", entity_type="flavor")
+    # review_status is not a parameter at all — nothing to override.
+    assert "review_status" not in propose_machine_entity.__code__.co_varnames
+
+
+def test_normalize_layer_has_exactly_two_entity_insert_paths():
+    """INSERT INTO entities exists only in entities.py's two explicit,
+    honestly-labeled creation helpers (create_reviewed_entity for human
+    decisions, propose_machine_entity for machine proposals) — never
+    scattered elsewhere in the normalize/review layer, and never implicit
+    inside normalize_source itself."""
     counts = {}
     for path in sorted((RUNTIME_DIR / "normalize").glob("*.py")) + sorted(
         (RUNTIME_DIR / "review").glob("*.py")
@@ -298,7 +346,7 @@ def test_normalize_layer_has_exactly_one_entity_insert_path():
         counts[path.name] = path.read_text(encoding="utf-8").upper().count(
             "INSERT INTO ENTITIES"
         )
-    assert counts.pop("entities.py") == 1
+    assert counts.pop("entities.py") == 2
     assert all(count == 0 for count in counts.values()), counts
 
 

@@ -68,7 +68,16 @@ Rights status: `restricted`
 
 Current permitted project use: Private importer testing only
 
-Notes: Keep outside GitHub under a private local import directory.
+Notes: Keep outside GitHub under a private local import directory
+(`data/imports_private/`, gitignored).
+
+The personal extraction is split across two differently-shaped local files, never committed:
+a normalized file with one pairing per row, and a separate consolidated per-ingredient "profile"
+file that bundles descriptive attributes together with multiple pairing-strength-tier lists in
+denormalized columns. **CP12A Phase 1 (`scripts/import_private_pairing_source.py`) imports the
+normalized pairings file only.** The profile file is out of scope until a later phase; the
+importer refuses to run against a file that does not have the caller-declared subject/object pair
+of columns, so it cannot be pointed at the profile file by mistake. See `docs/DECISIONS.md` §K.
 
 ---
 

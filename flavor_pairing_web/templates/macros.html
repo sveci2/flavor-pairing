@@ -1,8 +1,11 @@
 {% macro provenance(source_id, source_record_id) -%}
-source {{ source_id|show }} · record {{ source_record_id|show }}
+<span class="provenance">source {{ source_id|show }} · record {{ source_record_id|show }}</span>
 {%- endmacro %}
 
 {% macro pairing_table(observations) %}
+{% if observations %}
+<p class="scroll-hint">Scroll horizontally to view all fields</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pairing observations table, scrollable horizontally on narrow screens">
 <table>
   <thead>
     <tr>
@@ -24,22 +27,27 @@ source {{ source_id|show }} · record {{ source_record_id|show }}
       <td>{{ o.observation_id }}</td>
       <td>{{ o.subject_entity_id }}</td>
       <td>{{ o.paired_entity_id|show }}</td>
-      <td>{{ o.paired_text_raw|show }}</td>
+      <td class="cell-wrap">{{ o.paired_text_raw|show }}</td>
       <td>{{ o.strength_label|show }}</td>
       <td>{{ o.strength_score|show }}</td>
       <td>{{ o.strength_method|show }}</td>
       <td>{{ o.normalization_status|show }}</td>
       <td>{{ o.review_status|show }}</td>
-      <td>{{ provenance(o.source_id, o.source_record_id) }}</td>
+      <td class="cell-wrap">{{ provenance(o.source_id, o.source_record_id) }}</td>
     </tr>
-    {% else %}
-    <tr><td colspan="10">None recorded.</td></tr>
     {% endfor %}
   </tbody>
 </table>
+</div>
+{% else %}
+<p class="empty-state">None recorded.</p>
+{% endif %}
 {% endmacro %}
 
 {% macro attribute_table(attributes) %}
+{% if attributes %}
+<p class="scroll-hint">Scroll horizontally to view all fields</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Attribute observations table, scrollable horizontally on narrow screens">
 <table>
   <thead>
     <tr>
@@ -59,23 +67,25 @@ source {{ source_id|show }} · record {{ source_record_id|show }}
       <td>{{ a.attribute_id }}</td>
       <td>{{ a.entity_id|show }}</td>
       <td>{{ a.attribute_name|show }}</td>
-      <td>{{ a.attribute_value_raw|show }}</td>
-      <td>{{ a.attribute_value_normalized|show }}</td>
+      <td class="cell-wrap">{{ a.attribute_value_raw|show }}</td>
+      <td class="cell-wrap">{{ a.attribute_value_normalized|show }}</td>
       <td>{{ a.normalization_method|show }}</td>
       <td>{{ a.review_status|show }}</td>
-      <td>{{ provenance(a.source_id, a.source_record_id) }}</td>
+      <td class="cell-wrap">{{ provenance(a.source_id, a.source_record_id) }}</td>
     </tr>
-    {% else %}
-    <tr><td colspan="8">None recorded.</td></tr>
     {% endfor %}
   </tbody>
 </table>
+</div>
+{% else %}
+<p class="empty-state">None recorded.</p>
+{% endif %}
 {% endmacro %}
 
 {% macro affinity_group(group) %}
 <article class="affinity-group">
   <h3>Affinity {{ group.affinity_id }}</h3>
-  <dl>
+  <dl class="entity-meta">
     <dt>Text</dt>
     <dd>{{ group.affinity_text_raw|show }}</dd>
     <dt>Subject entity</dt>
@@ -85,6 +95,9 @@ source {{ source_id|show }} · record {{ source_record_id|show }}
     <dt>Provenance</dt>
     <dd>{{ provenance(group.source_id, group.source_record_id) }}</dd>
   </dl>
+  {% if group.members %}
+  <p class="scroll-hint">Scroll horizontally to view all fields</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Affinity group members table, scrollable horizontally on narrow screens">
   <table>
     <caption>Members</caption>
     <thead>
@@ -101,14 +114,16 @@ source {{ source_id|show }} · record {{ source_record_id|show }}
       <tr>
         <td>{{ member.affinity_id }}</td>
         <td>{{ member.member_order }}</td>
-        <td>{{ member.member_text_raw|show }}</td>
+        <td class="cell-wrap">{{ member.member_text_raw|show }}</td>
         <td>{{ member.member_entity_id|show }}</td>
         <td>{{ member.normalization_status|show }}</td>
       </tr>
-      {% else %}
-      <tr><td colspan="5">No members recorded.</td></tr>
       {% endfor %}
     </tbody>
   </table>
+  </div>
+  {% else %}
+  <p class="empty-state">No members recorded.</p>
+  {% endif %}
 </article>
 {% endmacro %}
